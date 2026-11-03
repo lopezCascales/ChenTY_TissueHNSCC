@@ -1,0 +1,141 @@
+
+lopez_cascales@BM-581122AEE16D:/run/user/1000/gvfs/smb-share:server=smb01.isi01-rx.erasmusmc.nl,
+share=chien_data/Lab/Data_and_Analysis/Mayte Lopez-Cascales/TISSUE_TSAIYING/CellTyping$ ls *.rds
+202508_HPVnegHNSCCAtlas.rds
+atlas_with_umap_model.rds
+Immune_6samples_consensusCelltype.rds
+Immune_6samples_multiAnnotated.rds
+Immune_modulescores_6samples_with15celltypes_20250204.rds
+query_niche_mapped.rds
+query_nonniche_mapped.rds
+Tumor_6samples_multiAnnotated.rds
+Tumor_6samples_withCAFscores.rds
+Tumor_6samples_withNicheGroup.rds
+Tumor_afterCC_6samples_CelltypeBEDB_20260614.rds
+
+1. Data and access
+
+Location. All scripts and data sit in one working directory, the CellTyping folder on the Erasmus MC SMB share: 
+…/Chien_data/Lab/Data_and_Analysis/Mayte Lopez-Cascales/TISSUE_TSAIYING/CellTyping. 
+00_MASTER_PIPELINE.R sets it with setwd(), so the path is hard-coded.
+Seurat objects.
+
+Tumor: Tumor_afterCC_6samples_CelltypeBEDB_20260614.rds (1,997 cells).
+Immune: Immune_modulescores_6samples_with15celltypes_20250204.rds (2,071 cells).
+
+Consolidated versions with all grouping variables: Tumor_FINAL_annotated.rds and Immune_FINAL_annotated.rds (made by script 36).
+
+Metadata. Sample metadata is stored inside the Seurat objects:
+orig.ident: sample/patient identifier.
+status: metastasis or nonmetastasis.
+sample: Niche or Nonniche.
+scMalignantFinder_prediction and malignancy_probability.
+External references.
+
+The HNSCC atlas (Kroehling et al. 2026) is 202508_HPVnegHNSCCAtlas.rds, downloaded from Zenodo and stored in the root folder.
+The scMalignantFinder pretrained weights are Zenodo record 17888140.
+The ECM gene list is ECM_gene_list.txt (583 genes). The LIANA inputs are Liana_meta_niche.csv and Liana_nonmeta_niche.csv.
+
+Raw data for the CNV validation (scripts 77–90).
+
+STARsolo BAMs are in /media/lopez_cascales/DATA2/MAYTE/tissue_TYC/bamfiles, named ERA-MC-s<N>.Aligned.sortedByCoord.out.bam.
+
+The SORT-seq barcodes are in barcodesSORTseq.csv.
+
+The Numbat references are in /media/lopez_cascales/DATA2/MAYTE/ref_numbat (1000G VCF, genetic map, phasing panel).
+Numbat outputs are in /media/lopez_cascales/DATA2/MAYTE/numbat_output.
+Missing or open.
+The raw FASTQs and the GEO/SRA accession are not referenced in the repo. 
+    [Need to include the location]
+
+Samples X175 and X176 could not be mapped to barcodes and are excluded (for the numbat)
+
+2. Workflow
+
+Documented order. 00_MASTER_PIPELINE.R is the index. It does not run end to end.
+It explains each stage and lists the source() calls in order, with steps marked [MANUAL] 
+where the user must check something first. It covers:
+Malignant classification (01, 02).
+Cell typing (03, 06, 14, 36).
+Differential expression (10, 21, 28).
+Composition (07–15, 31, 51–55).
+CAF analysis (33–38, 49).
+Fibroblast statistics (42–46).
+Butterfly plots (35, 39–41, 47).
+Volcano plots (56–59).
+Atlas reference mapping (60, 61).
+Latest validated vs superseded. The master file states which analyses replace earlier ones:
+CAF classification: the 8-subtype Cords 2024 scheme (script 49) replaces the earlier 4-subtype scheme (scripts 33–38).
+Fibroblast composition: the linear mixed model (script 46) is the reported result. Scripts 42–45 are kept only for comparison.
+Composition by patient (script 55) is preferred over cell-level Fisher tests.
+Differential expression results are cached in DE_results/ and not recomputed.
+Not in the master index. Scripts 62–90 are not indexed (reference mapping extensions 62–63 and 68, 
+LIANA 64–66 and 70–71, atlas-region markers 72, CD3/CD8 reclassification 73, meta vs nonmeta DE 74–76, 
+and the CNV validation 77–90). Their order is as follows:
+Numbat: run 81 (steps map, validate, pileup, numbat, collect), then 83 (setup check) and 
+84 (annotated heatmaps and depth-adjusted score).
+Checks: 85–87, 89 and 90, run after 84.
+Superseded: 82 (BAM splitting) is not needed, and 77–80 (inferCNV, scDblFinder) are earlier or complementary.
+
+3. Computational environment
+
+Python. pixi.toml pins Python 3.10 and setuptools<81. 
+The packages are scMalignantFinder, scanpy, anndata, celltypist, pandas and scipy. 
+R reaches this environment through reticulate and the RETICULATE_PYTHON variable.
+R. There is no renv.lock and no saved sessionInfo(). 
+The R packages are only listed by name in METHODS.md: Seurat, SingleR, celldex, Azimuth, 
+limma, presto, LiblineaR, DESeq2, ComplexHeatmap, lme4/emmeans. 
+çThe CNV scripts also need Numbat 1.5.2, cellsnp-lite and Eagle.
+Reproducibility. set.seed(1234) is fixed before every AddModuleScore call.
+Conclusion. The versions as used are not captured.
+
+4. Reference results
+
+Methods document the methods.
+Reference numbers I can check against: 
+  1,997 tumor cells (1,147 Malignant, 850 Normal); 
+  2,071 immune cells; 
+  the atlas has about 230,000 cells from 54 patients.
+Every figure is exported as PDF, SVG and TIFF, and the statistics behind each figure are saved as CSV next to it.
+A rerun can be compared with those CSVs.
+I did not find a manuscript or a folder of final validated figures. [confirm: location]
+
+5. Experimental design
+
+Design. Six HNSCC patients, with tumor and immune compartments sorted by SORT-seq (384-well plates). The axes are:
+niche status (Niche / Nonniche).
+metastatic status (metastasis / nonmetastasis).
+malignancy (Malignant / Normal, tumor only).
+Where it’s documented. The Methods files and the headers of 00_MASTER_PIPELINE.R explain the grouping variables 
+and the preprocessing decisions (e.g. Fisher over prop.test, the choice of mixed model, Dunnett adjustment).
+Gaps. 
+The sample-to-patient table, the clinical metadata (HPV, site, stage) and the plate layout are not in a document. 
+
+Sample counts. METHODS.txt says six patients, but the CNV work uses 15 sample IDs (X167–X222). 
+The mapping between the two is not documented yet.
+
+6. Current status and known issues
+
+Open validation question. 
+The CNV work tests whether “Malignant” cells that project onto non-epithelial atlas regions 
+(T cells, fibroblasts, myeloid, plasma, mast, B, endothelial; mainly metastatic samples X209–X219) 
+are genuine p-EMT tumor cells or misclassified stromal/immune cells.
+
+Results so far.
+In X167 and X168, almost none of these cells look tumor-like (0/4 and 1/31).
+Across the other eight samples, the number above the immune control’s 95th percentile (27) 
+is close to what 5% background predicts (19.4) and below what tumor-like behaviour predicts (29.0). 
+The test has too little power to decide.
+Candidates to inspect. The nine candidate cells in X218 and 
+the T-cell candidates in X209/X210 still need a lineage-marker check (script 90, fixed, not yet run).
+Known problems.
+Numbat has too few SNPs per cell in the block B samples (44–78 vs 190–348 in X167/X168). 
+It is uninformative there and produces no clone calls. A rerun with a lower min_LLR is untested.
+Numbat on X168 labels 86% of the immune control as tumor, and the native heatmap fails on that sample. 
+Treat X168 as unreliable until diagnosed.
+Some immune control wells contain mis-sorted epithelial cells.
+I flag them with an epithelial-gene criterion (at least 8 of 10 genes detected) and exclude them from the controls.
+The expression-based CNV score depended strongly on sequencing depth (rho ≈ 0.85).
+It is now depth-adjusted, but earlier tables are not.
+Priority for review. Run script 90, resolve X168, and build the sample-to-patient
+table for patient-level analysis. Environment capture and the master index (scripts 62–90) come next.
