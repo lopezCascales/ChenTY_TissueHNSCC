@@ -1,0 +1,129 @@
+## Niche and metastatic status framework
+
+Three orthogonal binary/categorical variables structured all comparisons: “niche status” (Niche / Nonniche, pre-existing spatial annotation), 
+“metastatic status” (metastasis / nonmetastasis), and, in the tumor compartment only, “malignancy” (Malignant / Normal, from scMalignantFinder). 
+Composite grouping variables were constructed as needed: 'niche_group' (niche × status, 4 levels, both compartments) 
+and 'niche_status_malig' (niche × status × malignancy, up to 8 levels, tumor compartment).
+
+## Differential expression
+
+Differential expression was tested at single-cell resolution (cells as independent observations, not pseudobulk-aggregated), 
+restricted to genes expressed in ≥10% of cells in the compared subset, using limma ('lmFit'/'eBayes' on log-normalized expression) 
+as the primary statistic, cross-checked against Wilcoxon rank-sum ('presto::wilcoxauc'), logistic regression, and L1-regularized linear SVM 
+('LiblineaR', type 5) on the candidate gene subset. Significance threshold: adjusted p (BH) < 0.05, |log2FC| > log2(1.1). 
+Each pairwise comparison's results were cached ('DE_results/scores_combined_<comparison>.rds') and reused across all downstream
+figures requiring that contrast rather than recomputed.
+
+## Malignant cell classification
+
+Malignant versus non-malignant status was assigned to every tumor-compartment cell using scMalignantFinder
+(Jonyyqn/scMalignantFinder), a pan-cancer classifier. Raw counts were exported from Seurat as a sparse Matrix file,
+reconstructed as an AnnData object in Python (scanpy/anndata), and classified with default normalization ('norm_type = TRUE'), 
+yielding a binary call ('scMalignantFinder_prediction') and a continuous 'malignancy_probability' per cell. Of 1,997 tumor cells,
+1,147 (57.4%) were called Malignant and 850 (42.6%) Normal.
+
+## Cell typing — tumor compartment
+
+Tumor cells were annotated with SingleR ('celldex') against the Human Primary Cell Atlas (HPCA) and Blueprint/ENCODE main-label references, compared against a pre-existing reference annotation ('singleRlabels_main'). No HNSCC- or squamous-mucosa-specific reference exists in Azimuth or CellTypist, so general-purpose references were used throughout.
+
+## Cell typing — immune compartment
+
+Immune cells were annotated with four independent methods: (i) Azimuth (PBMC reference, 'predicted.celltype.l2'); (ii) CellTypist ('Immune_All_Low' model, majority voting; run via 'pixi'-managed Python accessed from R through 'reticulate', with Python objects imported using 'convert = FALSE' to preserve NumPy array methods needed for in-place normalization); (iii) SingleR against HPCA, Monaco Immune, and Blueprint/ENCODE; and (iv) a marker-signature argmax classifier over 23 T/NK-cell-state signatures adapted from Masopust et al. (2026, *Nat Rev Immunol* 26:298–313), spanning naive, memory, effector, exhausted (TPEX/TEX-intermediate/TEX-terminal), tissue-resident, and innate-like (MAIT, γδ, NKT, NK) states. Per-cell module scores were computed per signature ('Seurat::AddModuleScore', 19 bins, 'set.seed(1234)' fixed immediately before every call for reproducibility, since control-gene sampling is otherwise stochastic), z-scored across signatures, and each cell assigned its highest-scoring signature ('masopust_celltype').
+
+A consensus label ('consensus_celltype') retained the pre-existing annotation for 'Monocyte14', 'Monocyte16', and 'Bcell', and substituted the Masopust argmax call for all remaining (T/NK) cells. 'Monocyte14'/'Monocyte16'/'Bcell' were excluded from all downstream T/NK-focused analyses (Masopust module scores, per-celltype composition), since Masopust marker genes are not meaningful outside T/NK lineage.
+
+## CAF classification
+
+CAF subtype signatures were defined using the 8-subtype scheme of Cords, de Souza & Bodenmiller 
+(2024, Cancer Cell 42:1480-1485), which is multi-cancer (including HNSCC) and spatially informed:
+mCAF (matrix; renamed from myCAF), tCAF (tumor-like), vCAF (vessel-associated), dCAF (dividing), 
+iCAF (inflammatory), ifnCAF (interferon-response), rCAF (reticular-like), apCAF (antigen-presenting). 
+Marker gene sets were taken from Figure 2 of that publication. Genes shared between subtypes 
+(e.g., ACTA2 in mCAF, vCAF, and iCAF) were assigned to the first-listed subtype for 
+single-assignment visualizations (heatmap row annotation, volcano point color);
+this is stated as a visualization simplification, not a claim of subtype-exclusive expression. 
+Subtype colors used the 'RColorBrewer' "Set2" palette, one color per subtype, held constant across all figures (heatmap, volcano overlays).
+
+## Fibroblast composition statistics
+
+We used a Linear mixed model ('lme4'/'lmerTest', 'lmer(asin_pct ~ niche x status x malignancy + (1 | sample_id))'),
+the statistically correct design given that niche and malignancy are within-subject (repeated-measures)
+factors where the same patient contributes cells to multiple niche × malignancy strata, while status is
+between-subject (fixed per patient). This is mathematically equivalent to a split-plot ANOVA. 
+Type III likelihood-ratio tests per term were obtained via 'drop1()'; group-wise estimated marginal
+means with 95% CI ('emmeans', back-transformed from the arcsine scale) and pairwise contrasts against
+a fixed reference group used the "treatment-vs-control" contrast type ('contrast(..., method = "trt.vs.ctrl")') 
+with Dunnett's multivariate-t adjustment ('adjust = "mvt"') for the summary bar plot with significance brackets.
+
+Bar plots show either (i) raw cell counts (no statistical test, no normalization) per cell type, stratified by 
+niche and metastatic status, with cell types present in <5 cells in either compared group excluded from display; 
+or (ii) per-patient percentage of a given cell type (mean ± SEM across patients, or model-estimated marginal means
+with 95% CI from the mixed model above), with significance shown as brackets/asterisks against a fixed reference group,
+Benjamini–Hochberg-corrected for cell-level Wilcoxon-based comparisons, Dunnett-adjusted (multivariate-t) for the mixed-model contrasts.
+
+## Butterfly plots
+
+Two independent, non-identical differential expression contrasts were plotted against each other
+(log2FC of contrast 1 on x, log2FC of contrast 2 on y) for the same genes, to distinguish genes 
+responding consistently across both axes from genes specific to one. Applications: 
+(i) malignancy effect withinNiche, metastasis vs. nonmetastasis (i.e., is the malignancy signature the same regardless of metastatic status); 
+(ii) the same, within Nonniche; (iii) all six pairwise combinations among four niche × status malignancy contrasts, 
+summarized by a Pearson/Spearman correlation matrix. Genome-wide Pearson (and, on request, Spearman) 
+correlation between the two log2FC vectors was reported per plot. CAF-panel genes were highlighted in red with labels; 
+a separate "top 5" layer, independent of CAF membership, labeled the 5 most extreme genes on each side of the
+y = x diagonal (by signed difference between the two log2FC values), in dark grey, to surface genes not captured 
+by the curated CAF list. When two panels (e.g., Niche and Nonniche) are shown for direct visual comparison, 
+both use an identical, shared axis range computed from the combined data of both panels,not independently 
+per panel, so that point positions are directly comparable across panels.
+
+## Volcano plots
+
+Standard volcano plots (log2FC on x, −log10(adjusted p) on y) used the same significance threshold 
+as the differential expression pipeline (BH-adjusted p < 0.05, |log2FC| > log2(1.1)), 
+coloring points red (up), blue (down), or grey (not significant). Two gene-marking overlays were used, 
+independently or combined: (i) CAF subtype membership (Cords et al. 2024, as above), 
+points outlined in black and filled by subtype color, with gene-symbol labels shown only
+for CAF genes that also met the significance threshold; (ii) extracellular matrix (ECM) gene membership, 
+using a 583-gene list (collagens, proteoglycans, and core ECM glycoproteins; user-supplied, combining two source lists), 
+points marked with a black asterisk, labeled only when also significant. Multi-panel grids arranged comparisons in 
+rows (e.g., metastasis effect within Niche, within Nonniche, and Niche-vs-Nonniche within each metastatic status) 
+and compartments (tumor, immune) in columns, each panel computed from the corresponding cached differential 
+expression result with no recomputation across figure variants.
+
+## Reference atlas
+
+Query cells were mapped onto the integrated single-cell atlas of HPV-negative head and neck squamous cell carcinoma 
+from Kroehling et al. (2026, Commun Med, DOI 10.1038/s43856-026-01401-3; data: Zenodo, https://zenodo.org/records/17880437), 
+comprising 231,015 cells (Fibroblasts, n=21,067; B cells, n=14,070; Endothelial, n=13,396; Epithelial, n=61,959; Immune/Myeloid,
+n=40,931; Mast, n=481; Muscle, n=230; T cells, n=79,881) from 54 patients, deposited as a Seurat v4.1.0 object with dataset-level integration 
+(FindIntegrationAnchors/IntegrateData) performed via SCTransform, yielding an integrated assay of class SCTAssay and 
+a corresponding PCA (RunPCA.integrated). The atlas's stored UMAP (RunUMAP.integrated.pca) had not retained a projection model 
+(return.model = TRUE was not used in the original computation); it was therefore recomputed once 
+(RunUMAP, reduction = "pca", dims = 1:30, return.model = TRUE) and cached for reuse. 
+The harmonized atlas_classification metadata field (8 categories, listed above) was used as the reference annotation for label transfer.
+Tumor and immune Seurat objects were merged on their shared gene panel (merge, JoinLayers)
+and split into two independent query sets by niche status: Niche (n=2,123 cells: 1,029 tumor, 1,094 immune)
+and Nonniche (n=1,945 cells: 968 tumor, 977 immune). Each query was normalized with SCTransform to match
+the reference's SCT-based integration. Each query set was mapped onto the atlas independently using 
+Seurat's reference-mapping workflow (FindTransferAnchors with reference.assay = "integrated", query.assay = "SCT", 
+normalization.method = "SCT", reference.reduction = "pca", dims = 1:30; followed by MapQuery with reference.reduction = "pca" 
+and reduction.model = "umap"), yielding, per query cell, a predicted atlas cell type (predicted.atlas_classification), 
+an associated prediction score, and coordinates projected into the reference UMAP space (ref.umap). 
+Projected query cells were plotted over the full reference UMAP embedding (231,015 cells, background, 
+pastel palette by atlas_classification, alpha=0.6) using the atlas's own precomputed coordinates rather than
+the published static figure, since the deposited object provides the identical embedding with full coordinate precision. 
+Query tumor cells were further distinguished by malignancy status (scMalignantFinder classification: Malignant/Normal),
+drawn as black-outlined points (ggplot2 shape = 21) to preserve visibility against the colored background irrespective of local point density.
+
+## Software and reproducibility
+
+R (Seurat, SingleR, celldex, Azimuth, limma, presto, LiblineaR, lme4, lmerTest, emmeans, caret, ComplexHeatmap, 
+circlize, ggplot2/ggpubr/ggrepel/ggnewscale, patchwork, cowplot, dplyr/tidyr) 
+and Python (scanpy, anndata, celltypist, scMalignantFinder), Python environment managed via 'pixi', accessed from 
+R through 'reticulate'. All stochastic steps ('AddModuleScore' control-gene sampling) were seeded ('set.seed(1234)') 
+immediately before execution. Figures exported as PDF, SVG, and TIFF (300 dpi, LZW); all statistical results
+underlying each figure were additionally exported as CSV.
+
+################################################################################################################################
+Author script: Maria Teresa Lopez Cascales
+Chien lab 2026

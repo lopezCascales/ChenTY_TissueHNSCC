@@ -1,29 +1,33 @@
+#
+# Author script Maria Teresa Lopez Cascales
+# Chien lab 2026
+
 # =============================================================================
-# Cell-cell interaction -- LIANA (CellPhoneDB) en las 4 condiciones
-# niche x metastatic status
+# Cell-cell interaction -- LIANA (CellPhoneDB) across the 4 conditions
+# niche × metastatic status
 # =============================================================================
-# DISENO
-#   Condiciones : Niche_metastasis, Niche_nonmetastasis,
+# DESIGN
+#   Conditions: Niche_metastasis, Niche_nonmetastasis,
 #                 Nonniche_metastasis, Nonniche_nonmetastasis
-#   Grupos      : Tumor-Malignant / Tumor-Normal (scMalignantFinder),
-#                 Fibroblast (opcional, ver SEPARATE_FIBROBLASTS),
-#                 immune = consensus_celltype (Masopust), con la categoria
-#                 Bcell tratada segun BCELL_HANDLING.
-#   Metodo      : liana_wrap(method = "cellphonedb", resource = "Consensus").
-#                 p-valores por permutacion, SIN correccion por test multiple
-#                 (igual que tus tablas originales); resolucion 0.001.
+#   Groups      : Tumour-Malignant / Tumour-Normal (scMalignantFinder),
+#                 Fibroblast (optional, see SEPARATE_FIBROBLASTS),
+#                 immune = consensus_celltype (Masopust), with the
+#                 B-cell category handled according to BCELL_HANDLING.
+#   Method      : liana_wrap(method = ‘cellphonedb’, resource = ‘Consensus’).
+#                 p-values by permutation, WITHOUT correction for multiple testing
+#                 (same as your original tables); resolution 0.001.
 #
-# SALIDAS
-#   liana_results_v2/  tablas
-#   figures_liana/     figuras (.pdf / .svg / .tiff), texto en ingles
+# OUTPUTS
+#   liana_results_v2/  tables
+#   figures_liana/     figures (.pdf / .svg / .tiff), text in English
 #
-# CAUTELAS
-#   - "No significativo" en una condicion no es "ausente": CellPhoneDB se corre
-#     por condicion y con un umbral. Las comparaciones entre condiciones se
-#     restringen a grupos presentes en las dos.
-#   - Las celulas tumor que se proyectan en regiones no epiteliales del atlas
-#     (posibles dobletes) siguen dentro de Tumor-*. Los scripts 65/66 las
-#     separaron en Niche.
+# CAUTIONS
+#   - “Not significant” in a condition does not mean “absent”: CellPhoneDB runs
+#     by condition and with a threshold. Comparisons between conditions are
+#     restricted to groups present in both.
+#   - Tumour cells projected onto non-epithelial regions of the atlas
+#     (possible duplicates) remain within Tumour-*. Scripts 65/66
+
 
 library(Seurat)
 library(SingleCellExperiment)
@@ -33,6 +37,15 @@ library(dplyr)
 library(tidyr)
 library(ggplot2)
 library(svglite)
+
+# En una sesion de R ya abierta (source() en la consola), paquetes de Bioconductor
+# cargados despues de dplyr (matrixStats, IRanges, S4Vectors...) enmascaran sus
+# verbos: matrixStats::count() daba "Argument 'x' is not a vector: list".
+# Se fijan aqui explicitamente.
+count <- dplyr::count;       select <- dplyr::select;     filter <- dplyr::filter
+mutate <- dplyr::mutate;     summarise <- dplyr::summarise; arrange <- dplyr::arrange
+distinct <- dplyr::distinct; slice <- dplyr::slice;       rename <- dplyr::rename
+desc <- dplyr::desc;         first <- dplyr::first
 
 setwd("/run/user/1000/gvfs/smb-share:server=smb01.isi01-rx.erasmusmc.nl,share=chien_data/Lab/Data_and_Analysis/Mayte Lopez-Cascales/TISSUE_TSAIYING/CellTyping")
 
@@ -46,6 +59,9 @@ BCELL_HANDLING       <- "keep"   # "keep" = etiqueta original Bcell
                                  # "atlas_knn" = separa Bcell segun TABLE_immune_cells_atlas_fine_label_knn.csv (script 67)
 BCELL_MIN_PURITY     <- 0.6      # solo con "atlas_knn": pureza minima de los 15 vecinos
 TOP_N_PAIRS          <- 15       # pares L-R por panel en la figura de B/plasma
+COMPARE_TESTED_IN_BOTH <- TRUE   # TRUE = en las comparaciones entre condiciones solo cuentan pares testados en las DOS
+                                 # (evita confundir "no se pudo testar" con "no significativo"; el numero de pares
+                                 # testados varia mucho entre condiciones). FALSE = un par no testado cuenta como no significativo.
 
 dir.create("liana_results_v2", showWarnings = FALSE)
 dir.create("figures_liana", showWarnings = FALSE)
@@ -150,9 +166,17 @@ run_condition <- function(niche_label, status_label, cond_label) {
   res$niche     <- niche_label
   res$status    <- status_label
 
-  list(res = res, groups = sort(unique(grp)),
-       group_n = data.frame(condition = cond_label, group = names(table(grp)),
-                            n_cells = as.integer(table(grp))))
+  meta_k  <- meta[cells, , drop = FALSE]
+  group_n <- data.frame(condition = cond_label, group = names(table(grp)),
+                        n_cells = as.integer(table(grp)), stringsAsFactors = FALSE)
+  if (all(c("nCount_RNA", "nFeature_RNA") %in% colnames(meta_k))) {
+    group_n$median_nCount_RNA   <- as.numeric(tapply(meta_k$nCount_RNA,   grp, median)[group_n$group])
+    group_n$median_nFeature_RNA <- as.numeric(tapply(meta_k$nFeature_RNA, grp, median)[group_n$group])
+    message("[", cond_label, "] mediana nCount_RNA = ", round(median(meta_k$nCount_RNA)),
+            ", mediana nFeature_RNA = ", round(median(meta_k$nFeature_RNA)))
+  }
+
+  list(res = res, groups = sort(unique(grp)), group_n = group_n)
 }
 
 runs <- lapply(seq_len(nrow(conditions)), function(i)
@@ -164,7 +188,9 @@ groups_by_cond <- lapply(runs, `[[`, "groups")
 group_n_all    <- bind_rows(lapply(runs, `[[`, "group_n"))
 
 liana_all <- liana_all %>%
-  mutate(condition  = factor(condition, levels = conditions$condition),
+  mutate(source     = as.character(source),
+         target     = as.character(target),
+         condition  = factor(condition, levels = conditions$condition),
          sig        = pvalue < PVAL_CUTOFF,
          pair_label = paste0(ligand.complex, " -> ", receptor.complex),
          key        = paste(source, target, ligand.complex, receptor.complex, sep = "|"),
@@ -175,7 +201,9 @@ write.csv(liana_all,   "liana_results_v2/TABLE_liana_v2_all_conditions.csv", row
 write.csv(group_n_all, "liana_results_v2/TABLE_liana_v2_cells_per_group.csv", row.names = FALSE)
 
 message("\nInteracciones significativas (p < ", PVAL_CUTOFF, ") por condicion:")
-print(liana_all %>% group_by(condition) %>% summarise(tested = n(), significant = sum(sig)))
+print(liana_all %>% group_by(condition) %>%
+        summarise(tested = n(), significant = sum(sig),
+                  pct_significant = round(100 * sum(sig) / n(), 1)))
 
 all_groups   <- sort(unique(c(liana_all$source, liana_all$target)))
 tumor_groups <- all_groups[tumor_like(all_groups)]
@@ -297,8 +325,10 @@ comparisons <- list(
 compare_conditions <- function(cmp) {
   shared <- intersect(groups_by_cond[[cmp$a]], groups_by_cond[[cmp$b]])
   sa <- wide[[paste0("sig_", cmp$a)]]; sb <- wide[[paste0("sig_", cmp$b)]]
-  sa[is.na(sa)] <- FALSE; sb[is.na(sb)] <- FALSE
   keep <- wide$source %in% shared & wide$target %in% shared
+  # NA = par no testado en esa condicion (no paso el filtro de expresion de liana)
+  if (COMPARE_TESTED_IN_BOTH) keep <- keep & !is.na(sa) & !is.na(sb)
+  sa[is.na(sa)] <- FALSE; sb[is.na(sb)] <- FALSE
   data.frame(
     comparison = paste0(cmp$name, ": A = ", cmp$la, ", B = ", cmp$lb),
     class      = wide$class[keep],
@@ -325,7 +355,10 @@ p4 <- ggplot(cmp_counts, aes(x = category, y = n_pairs, fill = category)) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
   theme_bw(base_size = 9) +
   labs(title = "Significant L-R pairs shared or specific to each condition",
-       subtitle = "Only groups present in both conditions are compared",
+       subtitle = paste0("Only groups present in both conditions are compared; ",
+                         ifelse(COMPARE_TESTED_IN_BOTH,
+                                "only pairs tested in both conditions",
+                                "a pair not tested in one condition counts as not significant")),
        x = NULL, y = "Number of L-R pairs")
 save_plot_multi(p4, "figures_liana/LIANA_v2_condition_comparison", width = 13, height = 6)
 
